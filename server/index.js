@@ -3,10 +3,12 @@ import cors from 'cors';
 import mongoose from 'mongoose';
 import dotenv from 'dotenv';
 import fs from 'fs/promises';
+import fsSync from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
+import { OAuth2Client } from 'google-auth-library';
 
 import { User } from './models/User.js';
 import { Category } from './models/Category.js';
@@ -23,6 +25,8 @@ const app = express();
 const PORT = process.env.PORT || 5000;
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/finpulse';
 const JWT_SECRET = process.env.JWT_SECRET || 'finpulse_jwt_secret_dev_key_89234823489';
+const GOOGLE_CLIENT_ID = (process.env.GOOGLE_CLIENT_ID || '').trim();
+const googleOAuthClient = GOOGLE_CLIENT_ID ? new OAuth2Client(GOOGLE_CLIENT_ID) : null;
 
 app.use(cors());
 app.use(express.json({ limit: '20mb' }));
@@ -163,7 +167,25 @@ function requireAuth(req, res, next) {
 }
 
 // ==========================================
-// AUTH API (Register, Login, Me, Profile)
+// HEALTH & AUTH CONFIG API
+// ==========================================
+app.get('/api/health', (req, res) => {
+  res.json({
+    status: 'ok',
+    database: isMongoConnected ? 'mongodb' : 'local',
+    googleAuthEnabled: Boolean(GOOGLE_CLIENT_ID),
+  });
+});
+
+app.get('/api/auth/config', (req, res) => {
+  res.json({
+    googleEnabled: Boolean(GOOGLE_CLIENT_ID),
+    googleClientId: GOOGLE_CLIENT_ID,
+  });
+});
+
+// ==========================================
+// AUTH API (Register, Login, Google OAuth, Me, Profile)
 // ==========================================
 app.post('/api/auth/register', async (req, res) => {
   try {
@@ -202,6 +224,8 @@ app.post('/api/auth/register', async (req, res) => {
       name: name.trim(),
       email: normalizedEmail,
       passwordHash,
+      authProvider: 'local',
+      avatar: '',
       currency: 'INR',
       createdAt: new Date().toISOString(),
     };
@@ -230,6 +254,8 @@ app.post('/api/auth/register', async (req, res) => {
         name: newUser.name,
         email: newUser.email,
         currency: newUser.currency,
+        avatar: newUser.avatar,
+        authProvider: newUser.authProvider,
       },
     });
   } catch (err) {
@@ -257,6 +283,10 @@ app.post('/api/auth/login', async (req, res) => {
       return res.status(401).json({ error: 'Invalid email or password' });
     }
 
+    if (!user.passwordHash) {
+      return res.status(401).json({ error: 'This account uses Google Sign-In. Please click Continue with Google.' });
+    }
+
     const isValid = await bcrypt.compare(password, user.passwordHash);
     if (!isValid) {
       return res.status(401).json({ error: 'Invalid email or password' });
@@ -276,10 +306,114 @@ app.post('/api/auth/login', async (req, res) => {
         name: user.name,
         email: user.email,
         currency: user.currency || 'INR',
+        avatar: user.avatar || '',
+        authProvider: user.authProvider || 'local',
       },
     });
   } catch (err) {
     res.status(500).json({ error: 'Login failed' });
+  }
+});
+
+// Google OAuth 2.0 Sign-In / Sign-Up Endpoint
+app.post('/api/auth/google', async (req, res) => {
+  try {
+    const { credential } = req.body;
+    if (!GOOGLE_CLIENT_ID || !googleOAuthClient) {
+      return res.status(503).json({
+        error: 'Google Sign-In is not configured on the server yet. Add GOOGLE_CLIENT_ID to server/.env.',
+      });
+    }
+    if (!credential) {
+      return res.status(400).json({ error: 'Missing Google credential token' });
+    }
+
+    const ticket = await googleOAuthClient.verifyIdToken({
+      idToken: credential,
+      audience: GOOGLE_CLIENT_ID,
+    });
+    const payload = ticket.getPayload();
+
+    if (!payload || !payload.email || !payload.email_verified) {
+      return res.status(401).json({ error: 'Google account email could not be verified' });
+    }
+
+    const normalizedEmail = payload.email.toLowerCase().trim();
+    const googleId = payload.sub;
+    const displayName = (payload.name || normalizedEmail.split('@')[0]).trim();
+    const picture = payload.picture || '';
+
+    let user = null;
+    if (isMongoConnected) {
+      user = await User.findOne({ email: normalizedEmail });
+      if (user) {
+        let modified = false;
+        if (!user.googleId) {
+          user.googleId = googleId;
+          modified = true;
+        }
+        if (picture && !user.avatar) {
+          user.avatar = picture;
+          modified = true;
+        }
+        if (modified) await user.save();
+      } else {
+        const userId = `usr_${Date.now()}`;
+        user = new User({
+          id: userId,
+          name: displayName,
+          email: normalizedEmail,
+          googleId,
+          authProvider: 'google',
+          avatar: picture,
+          currency: 'INR',
+        });
+        await user.save();
+        await seedCategoriesForNewUser(userId);
+      }
+    } else {
+      user = memUsers.find((u) => u.email === normalizedEmail);
+      if (user) {
+        if (!user.googleId) user.googleId = googleId;
+        if (picture && !user.avatar) user.avatar = picture;
+      } else {
+        const userId = `usr_${Date.now()}`;
+        user = {
+          id: userId,
+          name: displayName,
+          email: normalizedEmail,
+          googleId,
+          authProvider: 'google',
+          avatar: picture,
+          currency: 'INR',
+          createdAt: new Date().toISOString(),
+        };
+        memUsers.push(user);
+        await seedCategoriesForNewUser(userId);
+      }
+    }
+
+    const token = jwt.sign(
+      { userId: user.id, email: user.email, name: user.name },
+      JWT_SECRET,
+      { expiresIn: '7d' }
+    );
+
+    res.json({
+      message: 'Signed in with Google',
+      token,
+      user: {
+        id: user.id,
+        name: user.name,
+        email: user.email,
+        currency: user.currency || 'INR',
+        avatar: user.avatar || picture || '',
+        authProvider: user.authProvider || 'google',
+      },
+    });
+  } catch (err) {
+    console.error('[Google Auth Error]', err.message);
+    res.status(401).json({ error: 'Google authentication failed or token expired. Please try again.' });
   }
 });
 
@@ -356,6 +490,9 @@ app.get('/api/auth/me', requireAuth, async (req, res) => {
       name: user.name,
       email: user.email,
       currency: user.currency || 'INR',
+      avatar: user.avatar || '',
+      authProvider: user.authProvider || 'local',
+      hasPassword: Boolean(user.passwordHash),
     });
   } catch (err) {
     res.status(500).json({ error: 'Failed to retrieve profile' });
@@ -375,7 +512,15 @@ app.put('/api/auth/profile', requireAuth, async (req, res) => {
         },
         { new: true }
       );
-      return res.json({ id: updated.id, name: updated.name, email: updated.email, currency: updated.currency });
+      return res.json({
+        id: updated.id,
+        name: updated.name,
+        email: updated.email,
+        currency: updated.currency,
+        avatar: updated.avatar || '',
+        authProvider: updated.authProvider || 'local',
+        hasPassword: Boolean(updated.passwordHash),
+      });
     }
 
     const u = memUsers.find((user) => user.id === req.userId);
@@ -383,7 +528,15 @@ app.put('/api/auth/profile', requireAuth, async (req, res) => {
     if (name) u.name = name.trim();
     if (currency) u.currency = currency;
 
-    res.json({ id: u.id, name: u.name, email: u.email, currency: u.currency });
+    res.json({
+      id: u.id,
+      name: u.name,
+      email: u.email,
+      currency: u.currency,
+      avatar: u.avatar || '',
+      authProvider: u.authProvider || 'local',
+      hasPassword: Boolean(u.passwordHash),
+    });
   } catch (err) {
     res.status(500).json({ error: 'Failed to update profile' });
   }
@@ -393,8 +546,8 @@ app.put('/api/auth/profile', requireAuth, async (req, res) => {
 app.put('/api/auth/change-password', requireAuth, async (req, res) => {
   try {
     const { currentPassword, newPassword } = req.body;
-    if (!currentPassword || !newPassword) {
-      return res.status(400).json({ error: 'Please provide both current and new password' });
+    if (!newPassword) {
+      return res.status(400).json({ error: 'Please provide a new password' });
     }
 
     if (newPassword.length < 6) {
@@ -410,9 +563,14 @@ app.put('/api/auth/change-password', requireAuth, async (req, res) => {
 
     if (!user) return res.status(404).json({ error: 'User not found' });
 
-    const isMatch = await bcrypt.compare(currentPassword, user.passwordHash);
-    if (!isMatch) {
-      return res.status(401).json({ error: 'Incorrect current password' });
+    if (user.passwordHash) {
+      if (!currentPassword) {
+        return res.status(400).json({ error: 'Please provide both current and new password' });
+      }
+      const isMatch = await bcrypt.compare(currentPassword, user.passwordHash);
+      if (!isMatch) {
+        return res.status(401).json({ error: 'Incorrect current password' });
+      }
     }
 
     const newHash = await bcrypt.hash(newPassword, 10);
@@ -422,7 +580,7 @@ app.put('/api/auth/change-password', requireAuth, async (req, res) => {
       await user.save();
     }
 
-    res.json({ message: 'Password changed successfully. You can now use your new password.' });
+    res.json({ message: 'Password updated successfully. You can now use your password to sign in.' });
   } catch (err) {
     res.status(500).json({ error: 'Failed to change password' });
   }
@@ -1350,6 +1508,16 @@ app.post('/api/recurring/process', requireAuth, async (req, res) => {
     res.status(500).json({ error: 'Failed to execute recurring transactions' });
   }
 });
+
+// Serve production React build if client/dist exists (for unified deployment)
+const clientDistPath = path.join(__dirname, '..', 'client', 'dist');
+if (fsSync.existsSync(path.join(clientDistPath, 'index.html'))) {
+  app.use(express.static(clientDistPath));
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api/')) return next();
+    res.sendFile(path.join(clientDistPath, 'index.html'));
+  });
+}
 
 // Start Server
 app.listen(PORT, async () => {

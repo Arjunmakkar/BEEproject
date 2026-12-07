@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   Wallet,
   TrendingUp,
@@ -88,6 +88,9 @@ export default function App() {
   const [authForm, setAuthForm] = useState({ name: '', email: '', password: '', confirmPassword: '' });
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
+  const [googleClientId, setGoogleClientId] = useState(() => import.meta.env.VITE_GOOGLE_CLIENT_ID || '');
+  const [showGoogleSetupHint, setShowGoogleSetupHint] = useState(false);
+  const googleBtnRef = useRef(null);
 
   // App Navigation & Selected Month
   const [activeTab, setActiveTab] = useState('dashboard');
@@ -381,6 +384,95 @@ export default function App() {
     }
   };
 
+  // Google OAuth 2.0 Credential Callback
+  const handleGoogleCredentialResponse = useCallback(async (response) => {
+    if (!response?.credential) {
+      setAuthError('Google did not return a valid sign-in credential.');
+      return;
+    }
+    setAuthLoading(true);
+    setAuthError('');
+    try {
+      const res = await fetch('/api/auth/google', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ credential: response.credential }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        localStorage.setItem('finpulse_token', data.token);
+        localStorage.setItem('finpulse_user', JSON.stringify(data.user));
+        setToken(data.token);
+        setCurrentUser(data.user);
+        showToast(`Signed in with Google as ${data.user.name}!`);
+      } else {
+        setAuthError(data.error || 'Google Sign-In failed');
+      }
+    } catch {
+      setAuthError('Network error during Google Sign-In. Please verify server connection.');
+    } finally {
+      setAuthLoading(false);
+    }
+  }, []);
+
+  // Load Google OAuth configuration from backend if not set at build time
+  useEffect(() => {
+    if (googleClientId) return;
+    fetch('/api/auth/config')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((cfg) => {
+        if (cfg?.googleEnabled && cfg?.googleClientId) {
+          setGoogleClientId(cfg.googleClientId);
+        }
+      })
+      .catch(() => {});
+  }, [googleClientId]);
+
+  // Render official Google Identity Services button when unauthenticated and configured
+  useEffect(() => {
+    if (token && currentUser) return;
+    if (!googleClientId || !googleBtnRef.current) return;
+
+    let cancelled = false;
+    const renderGoogleButton = () => {
+      if (cancelled || !window.google?.accounts?.id || !googleBtnRef.current) return false;
+      try {
+        window.google.accounts.id.initialize({
+          client_id: googleClientId,
+          callback: handleGoogleCredentialResponse,
+        });
+        googleBtnRef.current.innerHTML = '';
+        window.google.accounts.id.renderButton(googleBtnRef.current, {
+          type: 'standard',
+          theme: 'outline',
+          size: 'large',
+          text: authMode === 'login' ? 'continue_with' : 'signup_with',
+          shape: 'rectangular',
+          width: Math.min(374, googleBtnRef.current.parentElement?.clientWidth || 374),
+        });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    if (!renderGoogleButton()) {
+      const interval = setInterval(() => {
+        if (renderGoogleButton()) clearInterval(interval);
+      }, 250);
+      const timeout = setTimeout(() => clearInterval(interval), 8000);
+      return () => {
+        cancelled = true;
+        clearInterval(interval);
+        clearTimeout(timeout);
+      };
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token, currentUser, googleClientId, authMode, handleGoogleCredentialResponse]);
+
   // Change Preferred Currency
   const handleCurrencyChange = async (newCurr) => {
     try {
@@ -455,9 +547,14 @@ export default function App() {
       });
       const data = await res.json();
       if (res.ok) {
-        setPasswordMsg({ text: data.message || 'Password changed successfully!', type: 'success' });
+        setPasswordMsg({ text: data.message || 'Password updated successfully!', type: 'success' });
         setPasswordChangeForm({ currentPassword: '', newPassword: '', confirmPassword: '' });
-        showToast('Password changed successfully!', 'success');
+        if (currentUser && currentUser.hasPassword === false) {
+          const updatedUser = { ...currentUser, hasPassword: true };
+          setCurrentUser(updatedUser);
+          localStorage.setItem('finpulse_user', JSON.stringify(updatedUser));
+        }
+        showToast('Password updated successfully!', 'success');
       } else {
         setPasswordMsg({ text: data.error || 'Failed to change password', type: 'error' });
       }
@@ -1072,11 +1169,44 @@ export default function App() {
           </div>
 
           {authError && (
-            <div style={{ background: 'rgba(244, 63, 94, 0.12)', border: '1px solid rgba(244, 63, 94, 0.3)', padding: '0.65rem 0.85rem', borderRadius: '8px', color: '#fda4af', fontSize: '0.8125rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <div style={{ background: '#fef2f2', border: '1px solid #fecaca', padding: '0.65rem 0.85rem', borderRadius: '8px', color: '#b91c1c', fontSize: '0.8125rem', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <AlertCircle size={16} strokeWidth={1.75} />
               <span>{authError}</span>
             </div>
           )}
+
+          {/* Google OAuth 2.0 Sign-In */}
+          <div className="google-auth-section">
+            {googleClientId ? (
+              <div ref={googleBtnRef} className="google-btn-slot" />
+            ) : (
+              <div>
+                <button
+                  type="button"
+                  className="btn-google-oauth"
+                  onClick={() => setShowGoogleSetupHint((v) => !v)}
+                  disabled={authLoading}
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+                    <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/>
+                    <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"/>
+                    <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"/>
+                    <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"/>
+                  </svg>
+                  <span>{authMode === 'login' ? 'Continue with Google' : 'Sign up with Google'}</span>
+                </button>
+                {showGoogleSetupHint && (
+                  <div className="google-setup-hint">
+                    <strong>Google OAuth Setup Required:</strong> Add <code>GOOGLE_CLIENT_ID=...</code> in <code>server/.env</code> and restart the backend server to activate live Google Sign-In.
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="auth-divider">
+            <span>or continue with email</span>
+          </div>
 
           <form onSubmit={handleAuthSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)' }}>
             {authMode === 'register' && (
@@ -1290,7 +1420,11 @@ export default function App() {
               title="Account Settings & Security"
             >
               <span className="subnav-username">{currentUser?.name || 'Chris'}</span>
-              <div className="subnav-avatar">{initials}</div>
+              {currentUser?.avatar ? (
+                <img src={currentUser.avatar} alt={currentUser.name} className="subnav-avatar-img" referrerPolicy="no-referrer" />
+              ) : (
+                <div className="subnav-avatar">{initials}</div>
+              )}
             </button>
             <button className="subnav-signout-btn" onClick={handleLogout} title="Sign Out of Account">
               <LogOut size={13} />
@@ -3397,8 +3531,10 @@ export default function App() {
                       <div style={{ fontWeight: 600, color: '#1e293b' }}>{currentUser?.email}</div>
                     </div>
                     <div>
-                      <span style={{ color: '#64748b' }}>Account ID:</span>
-                      <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.75rem', color: '#1e293b' }}>{currentUser?.id}</div>
+                      <span style={{ color: '#64748b' }}>Sign-In Method:</span>
+                      <div style={{ fontWeight: 600, color: '#1e293b' }}>
+                        {currentUser?.authProvider === 'google' ? 'Google OAuth 2.0' : 'Email & Password'}
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -3426,7 +3562,7 @@ export default function App() {
                 {/* Change Password Form */}
                 <form onSubmit={handleChangePassword} style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem', borderTop: '1px solid #e2e8f0', paddingTop: '1rem' }}>
                   <div style={{ fontSize: '0.875rem', fontWeight: 600, color: '#1e293b' }}>
-                    Change Password
+                    {currentUser?.hasPassword === false ? 'Set a Local Password (Optional)' : 'Change Password'}
                   </div>
 
                   {passwordMsg.text && (
@@ -3442,17 +3578,19 @@ export default function App() {
                     </div>
                   )}
 
-                  <div className="form-group">
-                    <label className="form-label">Current Password</label>
-                    <input
-                      type="password"
-                      required
-                      className="form-input"
-                      placeholder="Enter current password"
-                      value={passwordChangeForm.currentPassword}
-                      onChange={(e) => setPasswordChangeForm({ ...passwordChangeForm, currentPassword: e.target.value })}
-                    />
-                  </div>
+                  {currentUser?.hasPassword !== false && (
+                    <div className="form-group">
+                      <label className="form-label">Current Password</label>
+                      <input
+                        type="password"
+                        required
+                        className="form-input"
+                        placeholder="Enter current password"
+                        value={passwordChangeForm.currentPassword}
+                        onChange={(e) => setPasswordChangeForm({ ...passwordChangeForm, currentPassword: e.target.value })}
+                      />
+                    </div>
+                  )}
 
                   <div className="form-group">
                     <label className="form-label">New Password</label>
