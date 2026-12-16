@@ -1550,7 +1550,7 @@ tr:hover td {
     background: #ffffff !important;
     color: #000000 !important;
   }
-  .top-header, .subnav-bar, .btn, .modal-close, .modal-footer, .filter-bar, .btn-pdf-action {
+  .top-header, .subnav-bar, .btn, .modal-close, .modal-footer, .filter-bar, .btn-pdf-action, .btn-csv-action, .btn-record-action, .content-action-row, .app-container > *:not(.modal-overlay) {
     display: none !important;
   }
   .modal-overlay {

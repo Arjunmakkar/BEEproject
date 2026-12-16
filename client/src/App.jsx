@@ -2244,6 +2244,9 @@ export default function App() {
                 </p>
               </div>
               <div className="panel-actions">
+                <button className="btn btn-secondary btn-sm" onClick={() => setActiveTab('statements')}>
+                  <Upload size={14} strokeWidth={1.75} /> Import CSV
+                </button>
                 <button className="btn btn-secondary btn-sm" onClick={() => setIsStatementModalOpen(true)}>
                   <Printer size={14} strokeWidth={1.75} /> Statement PDF
                 </button>
