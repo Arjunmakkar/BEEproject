@@ -1046,23 +1046,100 @@ export default function App() {
     }
   };
 
-  // Export CSV with Authorization
+  // Build detailed portfolio CSV locally as fallback if API fails or returns HTML
+  const buildClientPortfolioCSV = useCallback(() => {
+    const csvEscape = (val) => {
+      const str = val === null || val === undefined ? '' : String(val);
+      return /[",\r\n]/.test(str) ? `"${str.replace(/"/g, '""')}"` : str;
+    };
+    const row = (cols) => cols.map(csvEscape).join(',');
+    const lines = [];
+
+    lines.push(row(['SECTION 1: PORTFOLIO SUMMARY & ACCOUNT OVERVIEW']));
+    lines.push(row(['Metric', 'Value', 'Notes']));
+    lines.push(row(['Account Holder', currentUser?.name || 'FinPulse User', '']));
+    lines.push(row(['Email', currentUser?.email || '', '']));
+    lines.push(row(['Currency', currentUser?.currency || 'INR', '']));
+    lines.push(row(['Report Period', selectedMonth, 'Selected month']));
+    lines.push(row(['Lifetime Net Balance', Number(summary.lifetimeBalance || 0).toFixed(2), '']));
+    lines.push(row([`Income (${selectedMonth})`, Number(summary.totalIncome || 0).toFixed(2), '']));
+    lines.push(row([`Expense (${selectedMonth})`, Number(summary.totalExpense || 0).toFixed(2), '']));
+    lines.push(row([`Net Savings (${selectedMonth})`, Number(summary.netSavings || 0).toFixed(2), `Savings Rate: ${summary.savingsRate || 0}%`]));
+    lines.push('');
+
+    lines.push(row(['SECTION 2: ACCOUNTS & LIABILITIES ALLOCATION']));
+    lines.push(row(['Account', 'Balance', 'Liabilities', 'Net Position']));
+    accountComparisonData.forEach((acc) => {
+      lines.push(row([acc.account, Number(acc.balance || 0).toFixed(2), Number(acc.liabilities || 0).toFixed(2), Number((acc.balance || 0) - (acc.liabilities || 0)).toFixed(2)]));
+    });
+    lines.push('');
+
+    lines.push(row([`SECTION 3: CATEGORY BUDGETS (${selectedMonth})`]));
+    lines.push(row(['Category', 'Limit', 'Spent', 'Remaining', 'Utilization %', 'Status']));
+    budgets.forEach((b) => {
+      lines.push(row([b.name, Number(b.budgetLimit || 0).toFixed(2), Number(b.spent || 0).toFixed(2), Number(b.remaining || 0).toFixed(2), `${b.percentage || 0}%`, b.status || '']));
+    });
+    lines.push('');
+
+    lines.push(row(['SECTION 4: SAVINGS VAULTS & GOALS']));
+    lines.push(row(['Title', 'Category', 'Target Amount', 'Saved Amount', 'Target Date', 'Notes']));
+    goals.forEach((g) => {
+      lines.push(row([g.title, g.category || 'General', Number(g.targetAmount || 0).toFixed(2), Number(g.savedAmount || 0).toFixed(2), g.targetDate || '', g.note || '']));
+    });
+    lines.push('');
+
+    lines.push(row(['SECTION 5: RECURRING BILLS & SUBSCRIPTIONS']));
+    lines.push(row(['Name', 'Category', 'Cycle', 'Amount', 'Due Day', 'Auto-Pay', 'Status']));
+    subscriptions.forEach((s) => {
+      lines.push(row([s.name, s.category || 'Utilities', s.billingCycle || 'monthly', Number(s.amount || 0).toFixed(2), s.dueDay, s.autoPay ? 'Yes' : 'No', s.active ? 'Active' : 'Paused']));
+    });
+    lines.push('');
+
+    lines.push(row(['SECTION 6: TRANSACTIONS LEDGER']));
+    lines.push(row(['Transaction ID', 'Date', 'Type', 'Category', 'Amount', 'Payment Mode', 'Recurring', 'Notes']));
+    transactions.forEach((t) => {
+      lines.push(row([t.id, t.date, (t.type || '').toUpperCase(), t.categoryName || 'Other', Number(t.amount || 0).toFixed(2), t.paymentMode || '', t.isRecurring ? 'Yes' : 'No', t.note || '']));
+    });
+
+    return '\uFEFF' + lines.join('\r\n');
+  }, [currentUser, selectedMonth, summary, accountComparisonData, budgets, goals, subscriptions, transactions]);
+
+  // Export Detailed Portfolio CSV with Authorization (Reject HTML webpage responses)
   const handleExportCSV = async () => {
+    const triggerCsvDownload = (csvText) => {
+      const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `finpulse_portfolio_${selectedMonth}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+    };
+
     try {
-      const res = await authFetch('/api/reports/export');
-      if (res.ok) {
-        const blob = await res.blob();
-        const url = window.URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = 'finpulse_statement.csv';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        showToast('Statement CSV exported');
+      const res = await authFetch(`/api/reports/export?month=${encodeURIComponent(selectedMonth)}`);
+      const contentType = res?.headers?.get?.('content-type') || '';
+      if (res.ok && !contentType.includes('text/html')) {
+        const text = await res.text();
+        if (text && !text.trimStart().startsWith('<')) {
+          triggerCsvDownload(text);
+          showToast('Detailed portfolio CSV exported');
+          return;
+        }
       }
+      // Safe fallback from live portfolio state so a webpage HTML is never downloaded
+      const localCsv = buildClientPortfolioCSV();
+      triggerCsvDownload(localCsv);
+      showToast('Detailed portfolio CSV exported');
     } catch {
-      showToast('Failed to export CSV');
+      try {
+        triggerCsvDownload(buildClientPortfolioCSV());
+        showToast('Detailed portfolio CSV exported');
+      } catch {
+        showToast('Failed to export portfolio CSV', 'error');
+      }
     }
   };
 
@@ -1435,8 +1512,11 @@ export default function App() {
 
       {/* 3. MAIN CONTENT CONTAINER */}
       <div className="app-container">
-        {/* Top Action Row with slate-blue PDF button matching reference */}
+        {/* Top Action Row with slate-blue PDF & Portfolio CSV buttons */}
         <div className="content-action-row">
+          <button className="btn-csv-action" onClick={handleExportCSV} title="Download Detailed Portfolio CSV">
+            <Download size={12} strokeWidth={2.25} /> CSV
+          </button>
           <button className="btn-pdf-action" onClick={() => setIsStatementModalOpen(true)} title="Export Statement PDF">
             PDF
           </button>
@@ -3137,6 +3217,9 @@ export default function App() {
               <div className="modal-footer">
                 <button type="button" className="btn btn-secondary" onClick={() => setIsStatementModalOpen(false)}>
                   Close
+                </button>
+                <button type="button" className="btn btn-secondary" onClick={handleExportCSV}>
+                  <Download size={14} strokeWidth={1.75} /> Download Portfolio CSV
                 </button>
                 <button type="button" className="btn btn-primary" onClick={() => window.print()}>
                   <Printer size={14} strokeWidth={1.75} /> Print / Save as PDF
