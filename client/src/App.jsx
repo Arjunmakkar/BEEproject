@@ -2200,7 +2200,7 @@ export default function App() {
         {/* ========================================================= */}
         {activeTab === 'budgets' && (
           <div>
-            <div className="panel-card" style={{ marginBottom: 'var(--space-5)' }}>
+            <div className="panel-card panel-banner">
               <div className="panel-header">
                 <div>
                   <div className="panel-title">
@@ -2214,35 +2214,25 @@ export default function App() {
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(310px, 1fr))', gap: 'var(--space-4)' }}>
+            <div className="budget-grid">
               {budgets.map((b) => {
                 const isOver = b.status === 'exceeded';
                 const isWarn = b.status === 'warning';
 
                 return (
-                  <div key={b.id} className="panel-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                  <div key={b.id} className="panel-card budget-card">
                     <div>
-                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 'var(--space-3)' }}>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
+                      <div className="budget-card-top">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', minWidth: 0 }}>
                           <span
-                            style={{
-                              width: '32px',
-                              height: '32px',
-                              borderRadius: 'var(--radius-md)',
-                              background: b.color || 'var(--brand-primary)',
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                              color: 'white',
-                              fontWeight: 700,
-                              fontSize: '0.9rem',
-                            }}
+                            className="budget-cat-badge"
+                            style={{ background: b.color || 'var(--brand-primary)' }}
                           >
                             {b.name?.charAt(0)}
                           </span>
-                          <div>
-                            <div style={{ fontWeight: 600, fontSize: '0.95rem' }}>{b.name}</div>
-                            <div className="caption" style={{ color: 'var(--text-secondary)' }}>
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 600, fontSize: '0.9375rem', color: '#1e2530', lineHeight: 1.3 }}>{b.name}</div>
+                            <div className="caption" style={{ color: 'var(--text-secondary)', marginTop: '2px' }}>
                               Cap: {b.budgetLimit > 0 ? formatMoney(b.budgetLimit) : 'None set'}
                             </div>
                           </div>
@@ -2255,28 +2245,28 @@ export default function App() {
                         </div>
                       </div>
 
-                      <div style={{ margin: 'var(--space-3) 0' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8125rem', marginBottom: '0.3rem' }}>
-                          <span style={{ color: 'var(--text-secondary)' }}>Spent: {formatMoney(b.spent)}</span>
-                          <span style={{ fontWeight: 600, color: isOver ? 'var(--accent-expense)' : 'var(--text-primary)' }}>{b.percentage}%</span>
+                      <div style={{ margin: '0.25rem 0 0.75rem' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.8125rem', marginBottom: '0.4rem' }}>
+                          <span style={{ color: 'var(--text-secondary)', fontWeight: 500 }}>Spent: <strong style={{ color: '#1e2530', fontVariantNumeric: 'tabular-nums' }}>{formatMoney(b.spent)}</strong></span>
+                          <span style={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums', color: isOver ? 'var(--accent-expense)' : isWarn ? 'var(--accent-warning)' : '#1e2530' }}>{b.percentage}%</span>
                         </div>
-                        <div className="progress-track" style={{ height: '7px' }}>
+                        <div className="progress-track" style={{ height: '8px', background: '#eef1f6' }}>
                           <div
                             className="progress-bar"
                             style={{
                               width: `${Math.min(b.percentage, 100)}%`,
-                              background: isOver ? 'var(--accent-expense)' : isWarn ? 'var(--accent-warning)' : 'var(--brand-primary)',
+                              background: isOver ? 'var(--accent-expense)' : isWarn ? 'var(--accent-warning)' : (b.color || 'var(--brand-primary)'),
                             }}
                           />
                         </div>
                       </div>
 
-                      <div className="caption" style={{ color: 'var(--text-secondary)' }}>
+                      <div className="caption" style={{ color: 'var(--text-secondary)', fontWeight: 500 }}>
                         {b.budgetLimit > 0 ? (
                           isOver ? (
                             <span style={{ color: 'var(--accent-expense)' }}>Exceeded by {formatMoney(b.spent - b.budgetLimit)}</span>
                           ) : (
-                            <span style={{ color: 'var(--brand-primary)' }}>{formatMoney(b.remaining)} remaining buffer</span>
+                            <span style={{ color: '#475569' }}>{formatMoney(b.remaining)} remaining buffer</span>
                           )
                         ) : (
                           <span>No spending cap established</span>
@@ -2284,7 +2274,7 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div style={{ marginTop: 'var(--space-4)', paddingTop: 'var(--space-3)', borderTop: '1px solid var(--border-color)', display: 'flex', justifyContent: 'flex-end' }}>
+                    <div className="card-footer-divider">
                       <button
                         className="btn btn-secondary btn-sm"
                         onClick={() => {
@@ -2307,7 +2297,7 @@ export default function App() {
         {/* ========================================================= */}
         {activeTab === 'goals' && (
           <div>
-            <div className="panel-card" style={{ marginBottom: 'var(--space-5)' }}>
+            <div className="panel-card panel-banner">
               <div className="panel-header">
                 <div>
                   <div className="panel-title">
@@ -2324,7 +2314,7 @@ export default function App() {
               </div>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(330px, 1fr))', gap: 'var(--space-5)' }}>
+            <div className="vaults-grid">
               {goals.length === 0 ? (
                 <div className="empty-state-card" style={{ gridColumn: '1 / -1' }}>
                   <div className="empty-state-icon">
@@ -2352,74 +2342,76 @@ export default function App() {
                   const monthlyPace = remaining > 0 ? Math.round(remaining / monthsLeft) : 0;
 
                   return (
-                    <div key={g.id} className="panel-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                    <div key={g.id} className="panel-card vault-card">
                       <div>
-                        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 'var(--space-3)' }}>
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)' }}>
-                            <span style={{ width: 34, height: 34, borderRadius: 'var(--radius-md)', background: 'var(--bg-input)', border: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', justifyContent: 'center', color: g.color || 'var(--brand-primary)' }}>
+                        <div className="vault-card-top">
+                          <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75rem', minWidth: 0 }}>
+                            <span className="vault-icon-box" style={{ color: g.color || 'var(--brand-primary)' }}>
                               {renderIcon(g.icon, 18)}
                             </span>
-                            <div>
-                              <div style={{ fontWeight: 600, fontSize: '0.95rem' }}>{g.title}</div>
-                              <div className="caption" style={{ color: 'var(--text-secondary)' }}>Target: {g.targetDate} ({diffDays > 0 ? `${diffDays} days left` : 'Due'})</div>
+                            <div style={{ minWidth: 0 }}>
+                              <div style={{ fontWeight: 600, fontSize: '0.95rem', color: '#1e2530', lineHeight: 1.3 }}>{g.title}</div>
+                              <div className="caption" style={{ color: 'var(--text-secondary)', marginTop: '2px' }}>
+                                Target: {g.targetDate} ({diffDays > 0 ? `${diffDays} days left` : 'Due'})
+                              </div>
                             </div>
                           </div>
                           <button
                             className="btn btn-danger btn-sm"
-                            style={{ padding: '0.2rem 0.4rem' }}
+                            style={{ padding: '0.3rem 0.45rem', flexShrink: 0 }}
                             onClick={() => handleDeleteGoal(g.id)}
                             title="Remove savings vault"
                           >
-                            <Trash2 size={12} strokeWidth={1.75} />
+                            <Trash2 size={13} strokeWidth={1.75} />
                           </button>
                         </div>
 
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: '0.4rem' }}>
+                        <div className="vault-metrics-row">
                           <div>
-                            <div className="caption" style={{ color: 'var(--text-secondary)' }}>Saved Balance</div>
-                            <div style={{ fontFamily: 'var(--font-display)', fontSize: '1.375rem', fontWeight: 700, color: 'var(--brand-primary)' }}>
+                            <div className="caption" style={{ color: 'var(--text-secondary)', marginBottom: '2px' }}>Saved Balance</div>
+                            <div className="vault-saved-amt">
                               {formatMoney(g.savedAmount)}
                             </div>
                           </div>
                           <div style={{ textAlign: 'right' }}>
-                            <div className="caption" style={{ color: 'var(--text-secondary)' }}>Target Goal</div>
-                            <div style={{ fontFamily: 'var(--font-mono)', fontSize: '0.95rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+                            <div className="caption" style={{ color: 'var(--text-secondary)', marginBottom: '2px' }}>Target Goal</div>
+                            <div className="vault-target-amt">
                               {formatMoney(g.targetAmount)}
                             </div>
                           </div>
                         </div>
 
-                        <div className="progress-track" style={{ height: '7px', marginBottom: 'var(--space-2)' }}>
+                        <div className="progress-track" style={{ height: '8px', background: '#eef1f6', marginBottom: '0.5rem' }}>
                           <div className="progress-bar" style={{ width: `${pct}%`, background: g.color || 'var(--brand-primary)' }} />
                         </div>
 
-                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.785rem', color: 'var(--text-secondary)', marginBottom: 'var(--space-3)' }}>
-                          <span>{pct}% funded</span>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.785rem', color: 'var(--text-secondary)', marginBottom: '0.75rem', fontWeight: 500 }}>
+                          <span style={{ color: '#1e2530', fontWeight: 600 }}>{pct}% funded</span>
                           {remaining > 0 ? (
                             <span>{formatMoney(monthlyPace)}/mo to stay on track</span>
                           ) : (
-                            <span style={{ color: 'var(--brand-primary)', fontWeight: 600 }}>Goal Target Reached</span>
+                            <span style={{ color: 'var(--accent-income)', fontWeight: 600 }}>Goal Target Reached</span>
                           )}
                         </div>
 
                         {g.note && (
-                          <div className="caption" style={{ color: 'var(--text-secondary)', background: 'var(--bg-input)', border: '1px solid var(--border-color)', padding: '0.5rem 0.65rem', borderRadius: 6 }}>
+                          <div className="vault-note-box">
                             "{g.note}"
                           </div>
                         )}
                       </div>
 
-                      <div style={{ display: 'flex', gap: 'var(--space-2)', marginTop: 'var(--space-4)', paddingTop: 'var(--space-3)', borderTop: '1px solid var(--border-color)' }}>
+                      <div className="card-footer-divider">
                         <button
                           className="btn btn-secondary btn-sm"
-                          style={{ flex: 1, justifyContent: 'center' }}
+                          style={{ flex: 1, justifyContent: 'center', padding: '0.45rem 0.75rem' }}
                           onClick={() => setDepositModal({ open: true, goal: g, amount: '', type: 'withdraw', note: '' })}
                         >
                           Withdraw Funds
                         </button>
                         <button
                           className="btn btn-primary btn-sm"
-                          style={{ flex: 1, justifyContent: 'center' }}
+                          style={{ flex: 1, justifyContent: 'center', padding: '0.45rem 0.75rem' }}
                           onClick={() => setDepositModal({ open: true, goal: g, amount: '', type: 'deposit', note: '' })}
                         >
                           Deposit Funds
