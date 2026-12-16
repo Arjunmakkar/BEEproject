@@ -176,6 +176,11 @@ export default function App() {
   const [passwordLoading, setPasswordLoading] = useState(false);
   const [passwordMsg, setPasswordMsg] = useState({ text: '', type: '' });
 
+  // Notifications State
+  const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const [dismissedAlertIds, setDismissedAlertIds] = useState([]);
+  const notificationsRef = useRef(null);
+
   // Compound Interest Simulator State
   const [simInitial, setSimInitial] = useState(100000);
   const [simMonthly, setSimMonthly] = useState(15000);
@@ -1247,6 +1252,82 @@ export default function App() {
     return sum + (s.active ? (s.billingCycle === 'yearly' ? s.amount / 12 : s.amount) : 0);
   }, 0);
 
+  // Live portfolio alerts derived from budgets, bills, and savings vaults
+  const portfolioAlerts = useMemo(() => {
+    const items = [];
+
+    budgets.forEach((b) => {
+      if (b.status === 'exceeded') {
+        items.push({
+          id: `budget-over-${b.id}-${selectedMonth}`,
+          severity: 'danger',
+          title: `${b.name} budget exceeded (${b.percentage}%)`,
+          detail: `Spent ${formatMoney(b.spent)} of ${formatMoney(b.budgetLimit)} cap`,
+          targetTab: 'budgets',
+        });
+      } else if (b.status === 'warning') {
+        items.push({
+          id: `budget-warn-${b.id}-${selectedMonth}`,
+          severity: 'warning',
+          title: `${b.name} nearing budget cap (${b.percentage}%)`,
+          detail: `${formatMoney(b.remaining)} remaining buffer`,
+          targetTab: 'budgets',
+        });
+      }
+    });
+
+    subscriptions.forEach((s) => {
+      const isPaid = Array.isArray(s.paidMonths) && s.paidMonths.includes(selectedMonth);
+      if (s.active && !isPaid) {
+        items.push({
+          id: `sub-due-${s.id}-${selectedMonth}`,
+          severity: 'info',
+          title: `Upcoming bill: ${s.name} (${formatMoney(s.amount)})`,
+          detail: `Due day ${s.dueDay} • ${selectedMonth} (${s.autoPay ? 'Auto-Pay' : 'Manual'})`,
+          targetTab: 'subscriptions',
+        });
+      }
+    });
+
+    goals.forEach((g) => {
+      if (g.targetAmount > 0 && (g.savedAmount || 0) >= g.targetAmount) {
+        items.push({
+          id: `goal-done-${g.id}`,
+          severity: 'success',
+          title: `Savings goal reached: ${g.title}`,
+          detail: `100% funded (${formatMoney(g.targetAmount)})`,
+          targetTab: 'goals',
+        });
+      }
+    });
+
+    return items;
+  }, [budgets, subscriptions, goals, selectedMonth, formatMoney]);
+
+  const unreadAlerts = useMemo(
+    () => portfolioAlerts.filter((a) => !dismissedAlertIds.includes(a.id)),
+    [portfolioAlerts, dismissedAlertIds]
+  );
+
+  // Close notifications dropdown on outside click or Escape
+  useEffect(() => {
+    if (!isNotificationsOpen) return;
+    const handleClickOutside = (e) => {
+      if (notificationsRef.current && !notificationsRef.current.contains(e.target)) {
+        setIsNotificationsOpen(false);
+      }
+    };
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') setIsNotificationsOpen(false);
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isNotificationsOpen]);
+
   // =========================================================
   // AUTH VIEW (LOGIN / REGISTRATION)
   // =========================================================
@@ -1538,10 +1619,102 @@ export default function App() {
           </div>
 
           <div className="subnav-user-area">
-            <button className="subnav-bell-btn" title="Notifications" onClick={() => showToast('You have 0 unread alerts')}>
-              <Bell size={15} />
-              <span className="subnav-notification-dot" />
-            </button>
+            <div className="subnav-notifications-wrap" ref={notificationsRef}>
+              <button
+                type="button"
+                className={`subnav-bell-btn ${isNotificationsOpen ? 'active' : ''}`}
+                title={unreadAlerts.length > 0 ? `${unreadAlerts.length} portfolio alerts` : 'Notifications'}
+                onClick={() => setIsNotificationsOpen((open) => !open)}
+              >
+                <Bell size={15} />
+                {unreadAlerts.length > 0 && (
+                  <span className="subnav-notification-badge">
+                    {unreadAlerts.length > 9 ? '9+' : unreadAlerts.length}
+                  </span>
+                )}
+              </button>
+
+              {isNotificationsOpen && (
+                <div className="notifications-dropdown">
+                  <div className="notifications-header">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
+                      <span className="notifications-title">Alerts & Reminders</span>
+                      {unreadAlerts.length > 0 && (
+                        <span className="notifications-count-pill">{unreadAlerts.length}</span>
+                      )}
+                    </div>
+                    {unreadAlerts.length > 0 && (
+                      <button
+                        type="button"
+                        className="notifications-clear-btn"
+                        onClick={() => setDismissedAlertIds(portfolioAlerts.map((a) => a.id))}
+                      >
+                        Mark all read
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="notifications-list">
+                    {unreadAlerts.length === 0 ? (
+                      <div className="notifications-empty">
+                        <CheckCircle size={20} strokeWidth={1.75} style={{ color: '#16a34a' }} />
+                        <div style={{ fontWeight: 600, color: '#1e2530', fontSize: '0.8125rem' }}>All caught up</div>
+                        <div className="caption" style={{ color: 'var(--text-secondary)' }}>
+                          No unread budget warnings or pending bills for {selectedMonth}.
+                        </div>
+                        {dismissedAlertIds.length > 0 && portfolioAlerts.length > 0 && (
+                          <button
+                            type="button"
+                            className="notifications-clear-btn"
+                            style={{ marginTop: '0.35rem' }}
+                            onClick={() => setDismissedAlertIds([])}
+                          >
+                            Show dismissed alerts ({portfolioAlerts.length})
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      unreadAlerts.map((alert) => (
+                        <div
+                          key={alert.id}
+                          className="notification-item"
+                          onClick={() => {
+                            setActiveTab(alert.targetTab);
+                            setDismissedAlertIds((prev) => (prev.includes(alert.id) ? prev : [...prev, alert.id]));
+                            setIsNotificationsOpen(false);
+                          }}
+                        >
+                          <div className={`notification-icon-pill ${alert.severity}`}>
+                            {alert.severity === 'danger' || alert.severity === 'warning' ? (
+                              <AlertTriangle size={14} strokeWidth={2} />
+                            ) : alert.severity === 'success' ? (
+                              <CheckCircle size={14} strokeWidth={2} />
+                            ) : (
+                              <Calendar size={14} strokeWidth={2} />
+                            )}
+                          </div>
+                          <div className="notification-body">
+                            <div className="notification-item-title">{alert.title}</div>
+                            <div className="notification-item-detail">{alert.detail}</div>
+                          </div>
+                          <button
+                            type="button"
+                            className="notification-dismiss-btn"
+                            title="Dismiss alert"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDismissedAlertIds((prev) => (prev.includes(alert.id) ? prev : [...prev, alert.id]));
+                            }}
+                          >
+                            <X size={13} />
+                          </button>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
             <button
               type="button"
               className="subnav-user-profile-btn"
