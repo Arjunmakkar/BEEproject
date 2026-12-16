@@ -25,7 +25,6 @@ import {
   Printer,
   Target,
   ShieldCheck,
-  Laptop,
   Plane,
   HeartPulse,
   Home,
@@ -48,8 +47,6 @@ import {
   Utensils,
   Car,
   Tag,
-  Tablet,
-  Smartphone,
   Bell,
   HelpCircle,
   Check,
@@ -191,33 +188,87 @@ export default function App() {
     setTimeout(() => setToast(null), 3500);
   };
 
+  // Exchange Rates relative to INR (Base storage currency)
+  const DEFAULT_RATES_FROM_INR = useMemo(() => ({
+    INR: 1,
+    USD: 1 / 84.5,
+    EUR: 1 / 91.5,
+    GBP: 1 / 107.0,
+  }), []);
+  const [exchangeRates, setExchangeRates] = useState(() => ({
+    INR: 1,
+    USD: 1 / 84.5,
+    EUR: 1 / 91.5,
+    GBP: 1 / 107.0,
+  }));
+
+  useEffect(() => {
+    fetch('https://open.er-api.com/v6/latest/INR')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.result === 'success' && data?.rates) {
+          setExchangeRates({
+            INR: 1,
+            USD: data.rates.USD || DEFAULT_RATES_FROM_INR.USD,
+            EUR: data.rates.EUR || DEFAULT_RATES_FROM_INR.EUR,
+            GBP: data.rates.GBP || DEFAULT_RATES_FROM_INR.GBP,
+          });
+        }
+      })
+      .catch(() => {});
+  }, [DEFAULT_RATES_FROM_INR]);
+
+  const activeCurrency = currentUser?.currency || 'INR';
+  const currencyRate = exchangeRates[activeCurrency] || DEFAULT_RATES_FROM_INR[activeCurrency] || 1;
+
   // Currency symbols
   const currencySymbol = useMemo(() => {
-    switch (currentUser?.currency) {
+    switch (activeCurrency) {
       case 'USD': return '$';
       case 'EUR': return '€';
       case 'GBP': return '£';
       case 'INR':
       default: return '₹';
     }
-  }, [currentUser?.currency]);
+  }, [activeCurrency]);
+
+  const convertAmount = useCallback((inrVal) => {
+    return (Number(inrVal) || 0) * currencyRate;
+  }, [currencyRate]);
+
+  const toBaseINR = useCallback((displayVal) => {
+    return (Number(displayVal) || 0) / (currencyRate || 1);
+  }, [currencyRate]);
 
   const formatMoney = useCallback((val) => {
-    const num = Number(val) || 0;
-    return `${currencySymbol}${num.toLocaleString('en-US')}`;
-  }, [currencySymbol]);
+    const num = convertAmount(val);
+    const isINR = activeCurrency === 'INR';
+    return `${currencySymbol}${num.toLocaleString(isINR ? 'en-IN' : 'en-US', {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: isINR ? 0 : 2,
+    })}`;
+  }, [currencySymbol, convertAmount, activeCurrency]);
 
-  // Format with explicit 2 decimal places e.g. $ 108,000.00
+  // Format with explicit 2 decimal places e.g. $ 1,278.11
   const formatMoneyDecimals = useCallback((val) => {
-    const num = Number(val) || 0;
-    return `${currencySymbol} ${num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  }, [currencySymbol]);
+    const num = convertAmount(val);
+    const isINR = activeCurrency === 'INR';
+    return `${currencySymbol} ${num.toLocaleString(isINR ? 'en-IN' : 'en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+  }, [currencySymbol, convertAmount, activeCurrency]);
 
-  // Format integer without decimals e.g. $ 4000
+  // Format KPI summary amount cleanly
   const formatMoneyInteger = useCallback((val) => {
-    const num = Math.round(Number(val) || 0);
-    return `${currencySymbol} ${num.toLocaleString('en-US')}`;
-  }, [currencySymbol]);
+    const num = convertAmount(val);
+    const isINR = activeCurrency === 'INR';
+    const displayNum = isINR ? Math.round(num) : num;
+    return `${currencySymbol} ${displayNum.toLocaleString(isINR ? 'en-IN' : 'en-US', {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: isINR ? 0 : 2,
+    })}`;
+  }, [currencySymbol, convertAmount, activeCurrency]);
 
   // Format Date to DD-MMM-YYYY (e.g. 15-Dec-2022) matching reference
   const formatRecentDate = useCallback((dateStr) => {
@@ -485,7 +536,9 @@ export default function App() {
         const updated = await res.json();
         setCurrentUser(updated);
         localStorage.setItem('finpulse_user', JSON.stringify(updated));
-        showToast(`Currency updated to ${newCurr}`);
+        const r = exchangeRates[newCurr] || DEFAULT_RATES_FROM_INR[newCurr] || 1;
+        const rateLabel = newCurr === 'INR' ? 'Base ₹ INR' : `1 ${newCurr} ≈ ₹${(1 / r).toFixed(2)}`;
+        showToast(`Converted portfolio to ${newCurr} (${rateLabel})`);
       }
     } catch {
       showToast('Failed to update currency');
@@ -736,7 +789,7 @@ export default function App() {
     const matchedCat = categories.find((c) => c.id === txForm.categoryId);
     const payload = {
       ...txForm,
-      amount: Number(txForm.amount),
+      amount: Math.round(toBaseINR(txForm.amount) * 100) / 100,
       categoryName: matchedCat ? matchedCat.name : 'Other',
     };
 
@@ -802,7 +855,7 @@ export default function App() {
       const res = await authFetch(`/api/budgets/${budgetForm.categoryId}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ budgetLimit: Number(budgetForm.limit) }),
+        body: JSON.stringify({ budgetLimit: Math.round(toBaseINR(budgetForm.limit) * 100) / 100 }),
       });
       if (res.ok) {
         showToast(`Budget limit updated for ${budgetForm.name}`, 'success');
@@ -827,7 +880,11 @@ export default function App() {
       const res = await authFetch('/api/goals', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(goalForm),
+        body: JSON.stringify({
+          ...goalForm,
+          targetAmount: Math.round(toBaseINR(goalForm.targetAmount) * 100) / 100,
+          savedAmount: Math.round(toBaseINR(goalForm.savedAmount || 0) * 100) / 100,
+        }),
       });
 
       if (res.ok) {
@@ -860,7 +917,7 @@ export default function App() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          amount: Number(depositModal.amount),
+          amount: Math.round(toBaseINR(depositModal.amount) * 100) / 100,
           type: depositModal.type,
           note: depositModal.note,
         }),
@@ -897,7 +954,10 @@ export default function App() {
       const res = await authFetch('/api/subscriptions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(subForm),
+        body: JSON.stringify({
+          ...subForm,
+          amount: Math.round(toBaseINR(subForm.amount) * 100) / 100,
+        }),
       });
 
       if (res.ok) {
@@ -1055,54 +1115,55 @@ export default function App() {
     const row = (cols) => cols.map(csvEscape).join(',');
     const lines = [];
 
+    const fmtNum = (val) => convertAmount(val).toFixed(2);
     lines.push(row(['SECTION 1: PORTFOLIO SUMMARY & ACCOUNT OVERVIEW']));
     lines.push(row(['Metric', 'Value', 'Notes']));
     lines.push(row(['Account Holder', currentUser?.name || 'FinPulse User', '']));
     lines.push(row(['Email', currentUser?.email || '', '']));
-    lines.push(row(['Currency', currentUser?.currency || 'INR', '']));
+    lines.push(row(['Display Currency', activeCurrency, `Exchange rate vs INR: ${currencyRate.toFixed(6)}`]));
     lines.push(row(['Report Period', selectedMonth, 'Selected month']));
-    lines.push(row(['Lifetime Net Balance', Number(summary.lifetimeBalance || 0).toFixed(2), '']));
-    lines.push(row([`Income (${selectedMonth})`, Number(summary.totalIncome || 0).toFixed(2), '']));
-    lines.push(row([`Expense (${selectedMonth})`, Number(summary.totalExpense || 0).toFixed(2), '']));
-    lines.push(row([`Net Savings (${selectedMonth})`, Number(summary.netSavings || 0).toFixed(2), `Savings Rate: ${summary.savingsRate || 0}%`]));
+    lines.push(row([`Lifetime Net Balance (${activeCurrency})`, fmtNum(summary.lifetimeBalance || 0), '']));
+    lines.push(row([`Income (${selectedMonth}, ${activeCurrency})`, fmtNum(summary.totalIncome || 0), '']));
+    lines.push(row([`Expense (${selectedMonth}, ${activeCurrency})`, fmtNum(summary.totalExpense || 0), '']));
+    lines.push(row([`Net Savings (${selectedMonth}, ${activeCurrency})`, fmtNum(summary.netSavings || 0), `Savings Rate: ${summary.savingsRate || 0}%`]));
     lines.push('');
 
     lines.push(row(['SECTION 2: ACCOUNTS & LIABILITIES ALLOCATION']));
-    lines.push(row(['Account', 'Balance', 'Liabilities', 'Net Position']));
+    lines.push(row(['Account', `Balance (${activeCurrency})`, `Liabilities (${activeCurrency})`, `Net Position (${activeCurrency})`]));
     accountComparisonData.forEach((acc) => {
-      lines.push(row([acc.account, Number(acc.balance || 0).toFixed(2), Number(acc.liabilities || 0).toFixed(2), Number((acc.balance || 0) - (acc.liabilities || 0)).toFixed(2)]));
+      lines.push(row([acc.account, fmtNum(acc.balance || 0), fmtNum(acc.liabilities || 0), fmtNum((acc.balance || 0) - (acc.liabilities || 0))]));
     });
     lines.push('');
 
     lines.push(row([`SECTION 3: CATEGORY BUDGETS (${selectedMonth})`]));
-    lines.push(row(['Category', 'Limit', 'Spent', 'Remaining', 'Utilization %', 'Status']));
+    lines.push(row(['Category', `Limit (${activeCurrency})`, `Spent (${activeCurrency})`, `Remaining (${activeCurrency})`, 'Utilization %', 'Status']));
     budgets.forEach((b) => {
-      lines.push(row([b.name, Number(b.budgetLimit || 0).toFixed(2), Number(b.spent || 0).toFixed(2), Number(b.remaining || 0).toFixed(2), `${b.percentage || 0}%`, b.status || '']));
+      lines.push(row([b.name, fmtNum(b.budgetLimit || 0), fmtNum(b.spent || 0), fmtNum(b.remaining || 0), `${b.percentage || 0}%`, b.status || '']));
     });
     lines.push('');
 
     lines.push(row(['SECTION 4: SAVINGS VAULTS & GOALS']));
-    lines.push(row(['Title', 'Category', 'Target Amount', 'Saved Amount', 'Target Date', 'Notes']));
+    lines.push(row(['Title', 'Category', `Target Amount (${activeCurrency})`, `Saved Amount (${activeCurrency})`, 'Target Date', 'Notes']));
     goals.forEach((g) => {
-      lines.push(row([g.title, g.category || 'General', Number(g.targetAmount || 0).toFixed(2), Number(g.savedAmount || 0).toFixed(2), g.targetDate || '', g.note || '']));
+      lines.push(row([g.title, g.category || 'General', fmtNum(g.targetAmount || 0), fmtNum(g.savedAmount || 0), g.targetDate || '', g.note || '']));
     });
     lines.push('');
 
     lines.push(row(['SECTION 5: RECURRING BILLS & SUBSCRIPTIONS']));
-    lines.push(row(['Name', 'Category', 'Cycle', 'Amount', 'Due Day', 'Auto-Pay', 'Status']));
+    lines.push(row(['Name', 'Category', 'Cycle', `Amount (${activeCurrency})`, 'Due Day', 'Auto-Pay', 'Status']));
     subscriptions.forEach((s) => {
-      lines.push(row([s.name, s.category || 'Utilities', s.billingCycle || 'monthly', Number(s.amount || 0).toFixed(2), s.dueDay, s.autoPay ? 'Yes' : 'No', s.active ? 'Active' : 'Paused']));
+      lines.push(row([s.name, s.category || 'Utilities', s.billingCycle || 'monthly', fmtNum(s.amount || 0), s.dueDay, s.autoPay ? 'Yes' : 'No', s.active ? 'Active' : 'Paused']));
     });
     lines.push('');
 
     lines.push(row(['SECTION 6: TRANSACTIONS LEDGER']));
-    lines.push(row(['Transaction ID', 'Date', 'Type', 'Category', 'Amount', 'Payment Mode', 'Recurring', 'Notes']));
+    lines.push(row(['Transaction ID', 'Date', 'Type', 'Category', `Amount (${activeCurrency})`, 'Payment Mode', 'Recurring', 'Notes']));
     transactions.forEach((t) => {
-      lines.push(row([t.id, t.date, (t.type || '').toUpperCase(), t.categoryName || 'Other', Number(t.amount || 0).toFixed(2), t.paymentMode || '', t.isRecurring ? 'Yes' : 'No', t.note || '']));
+      lines.push(row([t.id, t.date, (t.type || '').toUpperCase(), t.categoryName || 'Other', fmtNum(t.amount || 0), t.paymentMode || '', t.isRecurring ? 'Yes' : 'No', t.note || '']));
     });
 
     return '\uFEFF' + lines.join('\r\n');
-  }, [currentUser, selectedMonth, summary, accountComparisonData, budgets, goals, subscriptions, transactions]);
+  }, [currentUser, activeCurrency, currencyRate, convertAmount, selectedMonth, summary, accountComparisonData, budgets, goals, subscriptions, transactions]);
 
   // Export Detailed Portfolio CSV with Authorization (Reject HTML webpage responses)
   const handleExportCSV = async () => {
@@ -1119,7 +1180,7 @@ export default function App() {
     };
 
     try {
-      const res = await authFetch(`/api/reports/export?month=${encodeURIComponent(selectedMonth)}`);
+      const res = await authFetch(`/api/reports/export?month=${encodeURIComponent(selectedMonth)}&currency=${encodeURIComponent(activeCurrency)}&rate=${encodeURIComponent(currencyRate)}`);
       const contentType = res?.headers?.get?.('content-type') || '';
       if (res.ok && !contentType.includes('text/html')) {
         const text = await res.text();
@@ -1398,15 +1459,6 @@ export default function App() {
           </div>
 
           <div className="top-header-center">
-            {/* View Mode Switcher */}
-            <div className="device-switcher">
-              <span className="device-icon active" title="Desktop View"><Laptop size={14} /></span>
-              <span className="device-icon" title="Tablet View"><Tablet size={14} /></span>
-              <span className="device-icon" title="Mobile View"><Smartphone size={14} /></span>
-            </div>
-
-            <div className="top-header-divider" />
-
             <div className="month-picker-pill">
               <Calendar size={13} style={{ color: '#64748b' }} />
               <input
@@ -1418,12 +1470,12 @@ export default function App() {
 
             <select
               className="currency-select-pill"
-              value={currentUser?.currency || 'USD'}
+              value={activeCurrency}
               onChange={(e) => handleCurrencyChange(e.target.value)}
-              title="Change Account Currency"
+              title="Convert Portfolio Currency"
             >
-              <option value="USD">$ USD</option>
               <option value="INR">₹ INR</option>
+              <option value="USD">$ USD</option>
               <option value="EUR">€ EUR</option>
               <option value="GBP">£ GBP</option>
             </select>
@@ -1530,11 +1582,11 @@ export default function App() {
           {/* Card 1: Current Balance */}
           <div className="kpi-card">
             <div className="kpi-badge kpi-badge-green">
-              <span>$</span>
+              <span>{currencySymbol}</span>
             </div>
             <div className="kpi-title">Current Balance</div>
             <div className="kpi-amount kpi-text-green">
-              {formatMoneyDecimals(summary.lifetimeBalance || 108000)}
+              {formatMoneyDecimals(summary.lifetimeBalance ?? 0)}
             </div>
           </div>
 
@@ -1545,7 +1597,7 @@ export default function App() {
             </div>
             <div className="kpi-title">Liabilities</div>
             <div className="kpi-amount kpi-text-red">
-              {formatMoneyInteger(summary.totalExpense || 4000)}
+              {formatMoneyInteger(summary.totalExpense ?? 0)}
             </div>
           </div>
 
@@ -1559,7 +1611,7 @@ export default function App() {
               <span>Month's Income</span>
             </div>
             <div className="kpi-amount kpi-text-blue">
-              {formatMoneyInteger(summary.totalIncome || 49000)}
+              {formatMoneyInteger(summary.totalIncome ?? 0)}
             </div>
           </div>
 
@@ -1573,7 +1625,7 @@ export default function App() {
               <span>Month's Expense</span>
             </div>
             <div className="kpi-amount kpi-text-orange">
-              {formatMoneyInteger(summary.totalExpense || 21000)}
+              {formatMoneyInteger(summary.totalExpense ?? 0)}
             </div>
           </div>
         </section>
@@ -1615,7 +1667,7 @@ export default function App() {
                         <YAxis
                           stroke="#94a3b8"
                           tick={{ fill: '#64748b', fontSize: 11 }}
-                          tickFormatter={(v) => Number(v).toLocaleString('en-US')}
+                          tickFormatter={(v) => Math.round(convertAmount(v)).toLocaleString('en-US')}
                           label={{ value: 'Values', angle: -90, position: 'insideLeft', offset: 0, fill: '#64748b', fontSize: 12 }}
                         />
                         <Tooltip
@@ -1653,7 +1705,14 @@ export default function App() {
                       <BarChart data={monthlyTrends} margin={{ top: 10, right: 15, left: 0, bottom: 0 }}>
                         <CartesianGrid strokeDasharray="3 3" stroke="#eef1f6" vertical={false} />
                         <XAxis dataKey="month" stroke="#94a3b8" tick={{ fill: '#64748b', fontSize: 12 }} />
-                        <YAxis stroke="#94a3b8" tick={{ fill: '#64748b', fontSize: 12 }} tickFormatter={(v) => `${currencySymbol}${v/1000}k`} />
+                        <YAxis
+                          stroke="#94a3b8"
+                          tick={{ fill: '#64748b', fontSize: 12 }}
+                          tickFormatter={(v) => {
+                            const c = convertAmount(v);
+                            return `${currencySymbol}${c >= 1000 ? (c / 1000).toFixed(1) + 'k' : Math.round(c)}`;
+                          }}
+                        />
                         <Tooltip
                           contentStyle={{
                             backgroundColor: '#ffffff',
@@ -2278,7 +2337,7 @@ export default function App() {
                       <button
                         className="btn btn-secondary btn-sm"
                         onClick={() => {
-                          setBudgetForm({ categoryId: b.id, name: b.name, limit: b.budgetLimit });
+                          setBudgetForm({ categoryId: b.id, name: b.name, limit: Math.round(convertAmount(b.budgetLimit) * 100) / 100 });
                           setIsEditBudgetOpen(true);
                         }}
                       >
@@ -2754,16 +2813,26 @@ export default function App() {
               <div style={{ width: '100%', height: 320 }}>
                 <ResponsiveContainer>
                   <AreaChart data={simResults.schedule} margin={{ top: 10, right: 20, left: 10, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#1d2335" vertical={false} />
-                    <XAxis dataKey="year" stroke="#343d56" tick={{ fill: '#9aa4b8' }} />
-                    <YAxis stroke="#343d56" tick={{ fill: '#9aa4b8' }} tickFormatter={(v) => `${currencySymbol}${v >= 10000000 ? (v/10000000).toFixed(1) + 'Cr' : (v/100000).toFixed(1) + 'L'}`} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="#eef1f6" vertical={false} />
+                    <XAxis dataKey="year" stroke="#94a3b8" tick={{ fill: '#64748b', fontSize: 12 }} />
+                    <YAxis
+                      stroke="#94a3b8"
+                      tick={{ fill: '#64748b', fontSize: 12 }}
+                      tickFormatter={(v) => {
+                        const c = convertAmount(v);
+                        if (activeCurrency === 'INR') {
+                          return `${currencySymbol}${c >= 10000000 ? (c / 10000000).toFixed(1) + 'Cr' : (c / 100000).toFixed(1) + 'L'}`;
+                        }
+                        return `${currencySymbol}${c >= 1000000 ? (c / 1000000).toFixed(1) + 'M' : c >= 1000 ? (c / 1000).toFixed(0) + 'k' : Math.round(c)}`;
+                      }}
+                    />
                     <Tooltip
                       contentStyle={{
-                        backgroundColor: '#131722',
-                        borderColor: '#2d354d',
+                        backgroundColor: '#ffffff',
+                        borderColor: '#e2e8f0',
                         borderRadius: '8px',
-                        color: '#f8fafc',
-                        boxShadow: '0 8px 24px rgba(0, 0, 0, 0.55)',
+                        color: '#1e293b',
+                        boxShadow: '0 4px 12px rgba(0, 0, 0, 0.08)',
                       }}
                       formatter={(val) => [formatMoney(val), '']}
                     />

@@ -1406,8 +1406,9 @@ app.get('/api/reports/monthly-trend', requireAuth, async (req, res) => {
 // Detailed Portfolio CSV Export (Profile, KPIs, Accounts, Budgets, Goals, Subscriptions, Transactions)
 app.get('/api/reports/export', requireAuth, async (req, res) => {
   try {
-    const { from, to, type, month: queryMonth } = req.query;
+    const { from, to, type, month: queryMonth, currency: queryCurrency, rate: queryRate } = req.query;
     const month = queryMonth || new Date().toISOString().slice(0, 7);
+    const FALLBACK_RATES = { INR: 1, USD: 1 / 84.5, EUR: 1 / 91.5, GBP: 1 / 107.0 };
 
     const csvEscape = (val) => {
       const str = val === null || val === undefined ? '' : String(val);
@@ -1443,6 +1444,11 @@ app.get('/api/reports/export', requireAuth, async (req, res) => {
         .sort((a, b) => a.dueDay - b.dueDay);
     }
 
+    const activeCurrency = queryCurrency || user?.currency || 'INR';
+    const parsedRate = Number(queryRate);
+    const fxRate = parsedRate > 0 ? parsedRate : (FALLBACK_RATES[activeCurrency] || 1);
+    const fmt = (inrAmount) => (Number(inrAmount || 0) * fxRate).toFixed(2);
+
     filteredTransactions = allTransactions;
     if (from) filteredTransactions = filteredTransactions.filter((t) => t.date >= from);
     if (to) filteredTransactions = filteredTransactions.filter((t) => t.date <= to);
@@ -1473,15 +1479,15 @@ app.get('/api/reports/export', requireAuth, async (req, res) => {
     lines.push(rowLine(['Metric', 'Value', 'Notes']));
     lines.push(rowLine(['Account Holder', user?.name || 'FinPulse User', user?.authProvider === 'google' ? 'Google OAuth' : 'Email Auth']));
     lines.push(rowLine(['Email', user?.email || '', '']));
-    lines.push(rowLine(['Currency', user?.currency || 'INR', '']));
+    lines.push(rowLine(['Display Currency', activeCurrency, `Rate vs INR: ${fxRate.toFixed(6)}`]));
     lines.push(rowLine(['Report Period', month, 'Selected month filter']));
     lines.push(rowLine(['Generated At', new Date().toISOString(), 'UTC timestamp']));
-    lines.push(rowLine(['Lifetime Net Balance', lifetimeBalance.toFixed(2), `Total Inflows (${lifetimeIncome.toFixed(2)}) - Total Outflows (${lifetimeExpense.toFixed(2)})`]));
-    lines.push(rowLine([`Income (${month})`, monthlyIncome.toFixed(2), `${monthTx.filter((t) => t.type === 'income').length} income entries`]));
-    lines.push(rowLine([`Expense (${month})`, monthlyExpense.toFixed(2), `${monthTx.filter((t) => t.type === 'expense').length} expense entries`]));
-    lines.push(rowLine([`Net Savings (${month})`, netMonthlySavings.toFixed(2), `Savings rate: ${savingsRate}%`]));
-    lines.push(rowLine(['Total Savings Vaults Balance', totalGoalsSaved.toFixed(2), `Target across ${userGoals.length} vaults: ${totalGoalsTarget.toFixed(2)}`]));
-    lines.push(rowLine(['Monthly Recurring Bills Burden', monthlySubBurden.toFixed(2), `${userSubs.filter((s) => s.active).length} active subscriptions`]));
+    lines.push(rowLine([`Lifetime Net Balance (${activeCurrency})`, fmt(lifetimeBalance), `Total Inflows (${fmt(lifetimeIncome)}) - Total Outflows (${fmt(lifetimeExpense)})`]));
+    lines.push(rowLine([`Income (${month}, ${activeCurrency})`, fmt(monthlyIncome), `${monthTx.filter((t) => t.type === 'income').length} income entries`]));
+    lines.push(rowLine([`Expense (${month}, ${activeCurrency})`, fmt(monthlyExpense), `${monthTx.filter((t) => t.type === 'expense').length} expense entries`]));
+    lines.push(rowLine([`Net Savings (${month}, ${activeCurrency})`, fmt(netMonthlySavings), `Savings rate: ${savingsRate}%`]));
+    lines.push(rowLine([`Total Savings Vaults Balance (${activeCurrency})`, fmt(totalGoalsSaved), `Target across ${userGoals.length} vaults: ${fmt(totalGoalsTarget)}`]));
+    lines.push(rowLine([`Monthly Recurring Bills Burden (${activeCurrency})`, fmt(monthlySubBurden), `${userSubs.filter((s) => s.active).length} active subscriptions`]));
     lines.push(rowLine(['Total Ledger Transactions', filteredTransactions.length, 'Matching export criteria']));
     lines.push('');
 
@@ -1489,20 +1495,20 @@ app.get('/api/reports/export', requireAuth, async (req, res) => {
     const baseBal = lifetimeBalance > 0 ? lifetimeBalance : 0;
     const baseExp = monthlyExpense > 0 ? monthlyExpense : 0;
     lines.push(rowLine(['SECTION 2: ACCOUNTS & LIABILITIES ALLOCATION']));
-    lines.push(rowLine(['Account', 'Estimated Balance', 'Estimated Liabilities', 'Net Position']));
+    lines.push(rowLine(['Account', `Estimated Balance (${activeCurrency})`, `Estimated Liabilities (${activeCurrency})`, `Net Position (${activeCurrency})`]));
     const accountsBreakdown = [
-      { account: 'Bank Account', balance: Math.round(baseBal * 0.58), liabilities: 0 },
-      { account: 'My Wallet', balance: Math.round(baseBal * 0.18), liabilities: 0 },
-      { account: 'PayPal', balance: Math.round(baseBal * 0.24), liabilities: Math.round(baseExp * 0.5) },
+      { account: 'Bank Account', balance: baseBal * 0.58, liabilities: 0 },
+      { account: 'My Wallet', balance: baseBal * 0.18, liabilities: 0 },
+      { account: 'PayPal', balance: baseBal * 0.24, liabilities: baseExp * 0.5 },
     ];
     for (const acc of accountsBreakdown) {
-      lines.push(rowLine([acc.account, acc.balance.toFixed(2), acc.liabilities.toFixed(2), (acc.balance - acc.liabilities).toFixed(2)]));
+      lines.push(rowLine([acc.account, fmt(acc.balance), fmt(acc.liabilities), fmt(acc.balance - acc.liabilities)]));
     }
     lines.push('');
 
     // SECTION 3: CATEGORY BUDGETS & SPENDING
     lines.push(rowLine([`SECTION 3: CATEGORY BUDGETS & SPENDING (${month})`]));
-    lines.push(rowLine(['Category ID', 'Category Name', 'Type', 'Monthly Budget Limit', `Actual Amount (${month})`, 'Remaining Budget', 'Utilization %', 'Status']));
+    lines.push(rowLine(['Category ID', 'Category Name', 'Type', `Monthly Budget Limit (${activeCurrency})`, `Actual Amount (${month}, ${activeCurrency})`, `Remaining Budget (${activeCurrency})`, 'Utilization %', 'Status']));
     const spendByCategory = {};
     for (const t of monthTx) {
       spendByCategory[t.categoryId] = (spendByCategory[t.categoryId] || 0) + Number(t.amount || 0);
@@ -1513,13 +1519,13 @@ app.get('/api/reports/export', requireAuth, async (req, res) => {
       const remaining = limit > 0 ? limit - actual : 0;
       const util = limit > 0 ? Math.round((actual / limit) * 100) : 0;
       const status = cat.type === 'income' ? 'Income Stream' : limit <= 0 ? 'No Cap Set' : util >= 100 ? 'Exceeded' : util >= 80 ? 'Warning' : 'On Track';
-      lines.push(rowLine([cat.id, cat.name, cat.type.toUpperCase(), limit.toFixed(2), actual.toFixed(2), remaining.toFixed(2), `${util}%`, status]));
+      lines.push(rowLine([cat.id, cat.name, cat.type.toUpperCase(), fmt(limit), fmt(actual), fmt(remaining), `${util}%`, status]));
     }
     lines.push('');
 
     // SECTION 4: SAVINGS VAULTS & GOALS
     lines.push(rowLine(['SECTION 4: SAVINGS VAULTS & FINANCIAL GOALS']));
-    lines.push(rowLine(['Goal ID', 'Title', 'Category', 'Target Amount', 'Saved Amount', 'Remaining Needed', 'Progress %', 'Target Date', 'Notes']));
+    lines.push(rowLine(['Goal ID', 'Title', 'Category', `Target Amount (${activeCurrency})`, `Saved Amount (${activeCurrency})`, `Remaining Needed (${activeCurrency})`, 'Progress %', 'Target Date', 'Notes']));
     if (userGoals.length === 0) {
       lines.push(rowLine(['—', 'No savings vaults configured', '', '0.00', '0.00', '0.00', '0%', '', '']));
     } else {
@@ -1531,9 +1537,9 @@ app.get('/api/reports/export', requireAuth, async (req, res) => {
           g.id,
           g.title,
           g.category || 'General',
-          target.toFixed(2),
-          saved.toFixed(2),
-          Math.max(0, target - saved).toFixed(2),
+          fmt(target),
+          fmt(saved),
+          fmt(Math.max(0, target - saved)),
           `${pct}%`,
           g.targetDate || '',
           g.note || '',
@@ -1544,7 +1550,7 @@ app.get('/api/reports/export', requireAuth, async (req, res) => {
 
     // SECTION 5: RECURRING BILLS & SUBSCRIPTIONS
     lines.push(rowLine(['SECTION 5: RECURRING BILLS & SUBSCRIPTIONS']));
-    lines.push(rowLine(['Subscription ID', 'Service / Bill Name', 'Category', 'Billing Cycle', 'Amount', 'Due Day', 'Auto-Pay', 'Active', `Paid for ${month}`]));
+    lines.push(rowLine(['Subscription ID', 'Service / Bill Name', 'Category', 'Billing Cycle', `Amount (${activeCurrency})`, 'Due Day', 'Auto-Pay', 'Active', `Paid for ${month}`]));
     if (userSubs.length === 0) {
       lines.push(rowLine(['—', 'No recurring subscriptions tracked', '', '', '0.00', '', '', '', '']));
     } else {
@@ -1555,7 +1561,7 @@ app.get('/api/reports/export', requireAuth, async (req, res) => {
           s.name,
           s.category || 'Utilities',
           s.billingCycle || 'monthly',
-          Number(s.amount || 0).toFixed(2),
+          fmt(s.amount || 0),
           s.dueDay,
           s.autoPay ? 'Yes' : 'No',
           s.active ? 'Active' : 'Paused',
@@ -1567,7 +1573,7 @@ app.get('/api/reports/export', requireAuth, async (req, res) => {
 
     // SECTION 6: ITEMIZED TRANSACTIONS LEDGER
     lines.push(rowLine(['SECTION 6: ITEMIZED TRANSACTIONS LEDGER']));
-    lines.push(rowLine(['Transaction ID', 'Date', 'Type', 'Category', 'Amount', 'Payment Mode', 'Recurring', 'Recurrence Cycle', 'Notes']));
+    lines.push(rowLine(['Transaction ID', 'Date', 'Type', 'Category', `Amount (${activeCurrency})`, 'Payment Mode', 'Recurring', 'Recurrence Cycle', 'Notes']));
     if (filteredTransactions.length === 0) {
       lines.push(rowLine(['—', '', '', 'No transactions recorded', '0.00', '', '', '', '']));
     } else {
@@ -1577,7 +1583,7 @@ app.get('/api/reports/export', requireAuth, async (req, res) => {
           t.date,
           (t.type || '').toUpperCase(),
           t.categoryName || 'Other',
-          Number(t.amount || 0).toFixed(2),
+          fmt(t.amount || 0),
           t.paymentMode || '',
           t.isRecurring ? 'Yes' : 'No',
           t.recurrence || 'none',
