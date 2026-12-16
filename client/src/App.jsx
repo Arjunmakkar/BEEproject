@@ -181,6 +181,9 @@ export default function App() {
   const [dismissedAlertIds, setDismissedAlertIds] = useState([]);
   const notificationsRef = useRef(null);
 
+  // Help & Quick Guide Modal State
+  const [isHelpModalOpen, setIsHelpModalOpen] = useState(false);
+
   // Compound Interest Simulator State
   const [simInitial, setSimInitial] = useState(100000);
   const [simMonthly, setSimMonthly] = useState(15000);
@@ -1563,13 +1566,13 @@ export default function App() {
           </div>
 
           <div className="top-header-right">
-            <button className="text-link-btn" onClick={() => setActiveTab('budgets')}>
+            <button className="text-link-btn" onClick={() => setActiveTab('subscriptions')}>
               Subscription
             </button>
             <button className="text-link-btn" onClick={() => setIsAddTxOpen(true)}>
-              <Edit2 size={12} /> Edit this application
+              <Edit2 size={12} /> Record Entry
             </button>
-            <button className="text-link-btn" onClick={() => showToast('FinPulse Personal Finance Tracker v2.0')}>
+            <button className="text-link-btn" onClick={() => setIsHelpModalOpen(true)}>
               <HelpCircle size={13} /> Help
             </button>
           </div>
@@ -3958,6 +3961,107 @@ export default function App() {
                   type="button"
                   className="btn btn-secondary"
                   onClick={() => setIsProfileModalOpen(false)}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ========================================================= */}
+        {/* MODAL: HELP & QUICK GUIDE */}
+        {/* ========================================================= */}
+        {isHelpModalOpen && (
+          <div className="modal-overlay" onClick={() => setIsHelpModalOpen(false)}>
+            <div className="modal-content" onClick={(e) => e.stopPropagation()} style={{ maxWidth: '580px' }}>
+              <div className="modal-header">
+                <div>
+                  <div className="modal-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                    <HelpCircle size={18} strokeWidth={2} style={{ color: '#2563eb' }} />
+                    FinPulse Help & Quick Guide
+                  </div>
+                  <div className="caption" style={{ color: 'var(--text-secondary)', marginTop: '2px' }}>
+                    How to manage your accounts, budgets, currencies, and exports.
+                  </div>
+                </div>
+                <button className="modal-close" onClick={() => setIsHelpModalOpen(false)}>
+                  <X size={18} strokeWidth={1.75} />
+                </button>
+              </div>
+
+              <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                <div style={{ fontSize: '0.75rem', fontWeight: 700, color: '#64748b', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  Workspace Sections (Click to Open)
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(230px, 1fr))', gap: '0.6rem' }}>
+                  {[
+                    { tab: 'dashboard', title: 'Transactions (Overview)', desc: 'KPI balances, account charts, income trends, and expense breakdown.' },
+                    { tab: 'transactions', title: 'Accounts (Full Ledger)', desc: 'Search, filter, upload receipts, and delete individual ledger entries.' },
+                    { tab: 'budgets', title: 'Incomes & Budgets', desc: 'Set monthly category spending caps with live 80%+ warning alerts.' },
+                    { tab: 'goals', title: 'Expenses & Savings Vaults', desc: 'Track target savings milestones, monthly pace, deposits, and withdrawals.' },
+                    { tab: 'simulator', title: 'Amount Transfers & Growth', desc: 'Project SIP compound interest returns with optional inflation adjustment.' },
+                    { tab: 'subscriptions', title: 'Reminders & Bills', desc: '31-day billing schedule with 1-click payment logging.' },
+                  ].map((item) => (
+                    <button
+                      key={item.tab}
+                      type="button"
+                      onClick={() => { setActiveTab(item.tab); setIsHelpModalOpen(false); }}
+                      style={{
+                        textAlign: 'left',
+                        background: '#f8fafc',
+                        border: '1px solid #e2e8f0',
+                        borderRadius: '8px',
+                        padding: '0.7rem 0.85rem',
+                        cursor: 'pointer',
+                        fontFamily: 'inherit',
+                      }}
+                    >
+                      <div style={{ fontSize: '0.8125rem', fontWeight: 700, color: '#1e2530', marginBottom: '2px' }}>
+                        {item.title}
+                      </div>
+                      <div className="caption" style={{ color: 'var(--text-secondary)' }}>
+                        {item.desc}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+
+                <div style={{ background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: '8px', padding: '0.85rem 1rem', display: 'flex', flexDirection: 'column', gap: '0.45rem' }}>
+                  <div style={{ fontSize: '0.8125rem', fontWeight: 700, color: '#1e3a8a' }}>
+                    Key Tips & Shortcuts
+                  </div>
+                  <div className="caption" style={{ color: '#1e40af', lineHeight: 1.5 }}>
+                    • <strong>Currency Conversion:</strong> Use the currency switcher in the top bar (INR, USD, EUR, GBP) to convert all balances, charts, and inputs automatically.<br />
+                    • <strong>Portfolio Exports:</strong> Click <strong>CSV</strong> for a 6-section spreadsheet of your full portfolio, or <strong>PDF</strong> for a printable monthly statement.<br />
+                    • <strong>Alerts Bell:</strong> Click the bell icon in the dark bar to view budget warnings and unpaid monthly bills.<br />
+                    • <strong>Account & Security:</strong> Click your name or avatar in the top-right to check your Google/JWT session or change your password.
+                  </div>
+                </div>
+              </div>
+
+              <div className="modal-footer" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: '0.5rem' }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() => { setIsHelpModalOpen(false); handleExportCSV(); }}
+                  >
+                    <Download size={13} /> Download Portfolio CSV
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    onClick={() => { setIsHelpModalOpen(false); setIsAddTxOpen(true); }}
+                  >
+                    <Plus size={13} /> Record Transaction
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setIsHelpModalOpen(false)}
                 >
                   Close
                 </button>
